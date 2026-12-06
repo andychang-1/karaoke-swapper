@@ -51,6 +51,12 @@
   .splash { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 12px; color: var(--muted); font-size: 22px; }
   .splash .big { font-size: 52px; color: var(--text); font-weight: 700; }
+  .video { cursor: pointer; user-select: none; }
+  .flash { position: absolute; left: 50%; top: 50%; width: 72px; height: 72px; margin: -36px 0 0 -36px;
+    border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; font-size: 28px; display: flex;
+    align-items: center; justify-content: center; opacity: 0; pointer-events: none; z-index: 4; }
+  .flash.show { animation: flash .6s ease-out; }
+  @keyframes flash { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.6); } }
   .enable { position: absolute; inset: 0; background: rgba(0,0,0,.75); display: flex; align-items: center;
     justify-content: center; cursor: pointer; font-size: 24px; z-index: 5; }
   .enable span { background: var(--red); padding: 14px 28px; border-radius: 28px; font-weight: 600; }
@@ -141,6 +147,7 @@
           <button id="fsBtn" title="Full screen (F)">⛶</button>
         </div>
       </div>
+      <div class="flash" id="flash"></div>
       <div class="enable" id="enable"><span>▶ Click to start the player</span></div>
     </div>
     <div class="below">
@@ -290,7 +297,24 @@ function toggleFullscreen() {
 for (const ev of ["fullscreenchange", "webkitfullscreenchange"])
   document.addEventListener(ev, () => { if (fsEl()) $("video").classList.remove("fs"); });
 $("fsBtn").onclick = toggleFullscreen;
-$("video").ondblclick = toggleFullscreen;
+// Click the video to play/pause, double-click for full screen (like a video player).
+// A single click waits briefly so a double-click doesn't also toggle playback.
+let clickTimer = null;
+const onChrome = (e) => e.target.closest(".controls, .enable");
+$("video").addEventListener("click", (e) => {
+  if (onChrome(e)) return;
+  clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => { flash(media.paused() ? "▶" : "❚❚"); $("playBtn").click(); }, 220);
+});
+$("video").addEventListener("dblclick", (e) => {
+  if (onChrome(e)) return;
+  clearTimeout(clickTimer);
+  toggleFullscreen();
+});
+function flash(icon) {
+  const f = $("flash"); f.textContent = icon;
+  f.classList.remove("show"); void f.offsetWidth; f.classList.add("show");
+}
 $("bar").onclick = (e) => { const d = media.duration(); if (!d) return; const r = $("bar").getBoundingClientRect();
   control({ action: "seek", position: ((e.clientX - r.left) / r.width) * d }); };
 document.addEventListener("keydown", (e) => {
