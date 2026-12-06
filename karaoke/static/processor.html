@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Karaoke Swap · Processor</title>
+<style>
+  :root { --bg:#0f0f0f; --panel:#1c1c1c; --line:#303030; --text:#f1f1f1; --muted:#aaa; --red:#ff0033; --ok:#2ba640; --warn:#f5a623; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family: Roboto, "Helvetica Neue", Arial, sans-serif; font-size:14px; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 24px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; } header .sp { flex:1; }
+  header a { color:var(--muted); }
+  main { display:grid; grid-template-columns: 1fr 1fr; gap:20px; padding:20px 24px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { margin:0 0 12px; font-size:16px; }
+  input, select { background:#121212; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 10px; width:100%; font:inherit; }
+  label { display:block; color:var(--muted); margin:10px 0 4px; font-size:12px; }
+  button { background:#272727; color:var(--text); border:0; border-radius:18px; padding:8px 14px; cursor:pointer; font:inherit; }
+  button:hover { background:#3f3f3f; } button.primary { background:var(--red); font-weight:600; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  img.th { width:64px; height:36px; object-fit:cover; border-radius:4px; display:block; }
+  .st { font-size:12px; padding:2px 8px; border-radius:10px; background:#333; white-space:nowrap; }
+  .st.ready { background:#14361c; color:#7fe08f; } .st.failed { background:#4a1414; color:#ff8a8a; }
+  .st.playing { background:var(--red); } .muted { color:var(--muted); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .matrix td, .matrix th { text-align:center; padding:4px; }
+  .matrix th.r { text-align:right; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .matrix button { padding:4px 8px; font-size:12px; }
+  .err { color:#ff8a8a; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎤 Karaoke Swap · Processor</h1>
+  <span class="sp"></span>
+  <button onclick="player('play')">▶ Play</button>
+  <button onclick="player('pause')">❚❚ Pause</button>
+  <button onclick="player('next')">⏭ Next</button>
+  <button onclick="player('stop')">■ Stop</button>
+  <button onclick="toggleGuide()">🎙 Guide vocal</button>
+  <a id="playerLink" target="_blank">open player ↗</a>
+</header>
+<main>
+  <section>
+    <h2>New request</h2>
+    <label>Singer</label><input id="singer" placeholder="Name">
+    <label>Sing the music of… (song A, YouTube link)</label><input id="urlA" placeholder="https://youtube.com/watch?v=…">
+    <label>…with the lyrics of (song B, YouTube link)</label><input id="urlB" placeholder="https://youtube.com/watch?v=…">
+    <div class="row" style="margin-top:14px"><button class="primary" onclick="submitRequest()">Add to queue</button>
+      <span id="reqMsg" class="muted"></span></div>
+    <label style="margin-top:20px">Precompute a song only</label>
+    <div class="row"><input id="urlOnly" style="flex:1" placeholder="https://youtube.com/watch?v=…"><button onclick="addSong()">Process</button></div>
+  </section>
+
+  <section>
+    <h2>Queue</h2>
+    <table><thead><tr><th>#</th><th>Singer</th><th>Music (A)</th><th></th><th>Lyrics (B)</th><th>Status</th><th></th></tr></thead>
+      <tbody id="queue"></tbody></table>
+  </section>
+
+  <section class="wide">
+    <h2>Library</h2>
+    <table><thead><tr><th></th><th>Title</th><th>Artist</th><th>Length</th><th>Lyrics</th><th>Status</th></tr></thead>
+      <tbody id="songs"></tbody></table>
+  </section>
+
+  <section class="wide">
+    <h2>Every permutation <span class="muted" style="font-weight:400">· rows play the music, columns supply the lyrics · click to queue for</span>
+      <input id="permSinger" placeholder="singer" style="width:160px;display:inline-block;margin-left:6px"></h2>
+    <div style="overflow-x:auto"><table class="matrix" id="matrix"></table></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+const fmt = (s) => s ? `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}` : "";
+const thumb = (id) => `https://i.ytimg.com/vi/${id}/default.jpg`;
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!r.ok) throw new Error((await r.text()) || r.status);
+  return r.json();
+};
+let songs = {}, guide = false;
+
+api("/api/config").then((c) => { $("playerLink").href = c.player_url; });
+
+async function submitRequest() {
+  $("reqMsg").textContent = "looking up videos…";
+  try {
+    await api("/api/requests", { method: "POST", body: JSON.stringify({
+      singer: $("singer").value || "Anonymous", instrumental_url: $("urlA").value, lyrics_url: $("urlB").value }) });
+    $("reqMsg").textContent = "queued ✓"; $("urlA").value = $("urlB").value = ""; refresh();
+  } catch (e) { $("reqMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+async function addSong() { await api("/api/songs", { method: "POST", body: JSON.stringify({ url: $("urlOnly").value }) }); $("urlOnly").value = ""; refresh(); }
+async function player(action) { try { await api(`/api/player/${action}`, { method: "POST" }); } catch (e) { alertErr(e); } refresh(); }
+async function toggleGuide() { guide = !guide; await api(`/api/player/guide?guide=${guide}`, { method: "POST" }); }
+async function playEntry(id) { try { await api(`/api/queue/${id}/play`, { method: "POST" }); } catch (e) { alertErr(e); } refresh(); }
+async function flip(id) { await api(`/api/queue/${id}`, { method: "PATCH", body: JSON.stringify({ flip: true }) }); refresh(); }
+async function setSong(id, field, value) { await api(`/api/queue/${id}`, { method: "PATCH", body: JSON.stringify({ [field]: value }) }); refresh(); }
+async function del(id) { await api(`/api/queue/${id}`, { method: "DELETE" }); refresh(); }
+async function move(id, pos) { await api(`/api/queue/${id}`, { method: "PATCH", body: JSON.stringify({ position: pos }) }); refresh(); }
+async function queuePair(a, b) {
+  await api("/api/queue", { method: "POST", body: JSON.stringify({ singer: $("permSinger").value || "Anonymous", instrumental_id: a, lyrics_id: b }) });
+  refresh();
+}
+function alertErr(e) { $("reqMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+
+function songSelect(entry, field) {
+  const opts = Object.values(songs).map((s) => `<option value="${s.id}" ${s.id === entry[field] ? "selected" : ""}>${esc(s.title || s.id)}</option>`).join("");
+  return `<select onchange="setSong(${entry.id}, '${field}', this.value)">${opts}</select>`;
+}
+
+async function refresh() {
+  const list = await api("/api/songs");
+  songs = Object.fromEntries(list.map((s) => [s.id, s]));
+  $("songs").innerHTML = list.map((s) => `<tr>
+    <td><img class="th" src="${thumb(s.id)}"></td><td>${esc(s.title)}</td><td>${esc(s.artist)}</td><td>${fmt(s.duration)}</td>
+    <td class="muted">${esc(s.lyrics_source || "")}${s.needs_review ? " ⚠ review" : ""}</td>
+    <td><span class="st ${s.status}">${esc(s.status)}</span>${s.error ? `<div class="err">${esc(s.error)}</div>` : ""}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">No songs yet.</td></tr>`;
+
+  const q = await api("/api/queue");
+  $("queue").innerHTML = q.map((e, n) => {
+    const ready = songs[e.instrumental_id]?.status === "ready" && songs[e.lyrics_id]?.status === "ready";
+    return `<tr><td>${n + 1}</td><td>${esc(e.singer)}</td><td>${songSelect(e, "instrumental_id")}</td>
+      <td><button title="Swap music and lyrics" onclick="flip(${e.id})">⇄</button></td><td>${songSelect(e, "lyrics_id")}</td>
+      <td><span class="st ${e.status}">${ready ? e.status : "processing"}</span></td>
+      <td class="row"><button ${ready ? "" : "disabled"} onclick="playEntry(${e.id})">▶</button>
+        <button onclick="move(${e.id}, ${n - 1.5})">↑</button><button onclick="move(${e.id}, ${n + 1.5})">↓</button>
+        <button onclick="del(${e.id})">✕</button></td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="muted">Queue is empty.</td></tr>`;
+
+  const ready = list.filter((s) => s.status === "ready");
+  $("matrix").innerHTML = ready.length < 2 ? `<tr><td class="muted">Process at least two songs to see permutations.</td></tr>` :
+    `<tr><th></th>${ready.map((s) => `<th title="${esc(s.title)}"><img class="th" src="${thumb(s.id)}"></th>`).join("")}</tr>` +
+    ready.map((a) => `<tr><th class="r">${esc(a.title)}</th>${ready.map((b) =>
+      a.id === b.id ? "<td class='muted'>—</td>" : `<td><button onclick="queuePair('${a.id}','${b.id}')">+</button></td>`).join("")}</tr>`).join("");
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>

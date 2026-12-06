@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Karaoke Swap</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0f0f0f; --panel: #212121; --panel-hi: #3f3f3f; --text: #f1f1f1;
+    --muted: #aaa; --red: #ff0033; --sung: #ffd400;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: Roboto, "Helvetica Neue", Arial, sans-serif; overflow: hidden; }
+  .page { display: grid; grid-template-columns: 1fr 402px; gap: 24px; padding: 24px; height: 100vh; }
+  body.theater .page { grid-template-columns: 1fr; padding: 0; }
+  body.theater .side, body.theater .below { display: none; }
+  body.theater .video { border-radius: 0; height: 100vh; aspect-ratio: auto; }
+
+  /* ---------- video area */
+  .primary { display: flex; flex-direction: column; min-width: 0; }
+  .video { position: relative; width: 100%; aspect-ratio: 16/9; max-height: calc(100vh - 150px);
+    background: #000; border-radius: 12px; overflow: hidden; }
+  .video .bg { position: absolute; inset: -40px; background-size: cover; background-position: center;
+    filter: blur(28px) brightness(.35) saturate(1.3); transition: background-image .6s; }
+  .lyrics { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
+    align-items: center; gap: 2.2vh; padding: 0 6%; text-align: center; }
+  .lyrics .ln { font-weight: 700; line-height: 1.15; transition: opacity .25s, transform .25s; }
+  .lyrics .prev { font-size: 3vh; opacity: .35; }
+  .lyrics .cur { font-size: 6.2vh; text-shadow: 0 3px 14px rgba(0,0,0,.8); }
+  .lyrics .next { font-size: 3.6vh; opacity: .6; }
+  .lyrics .next2 { font-size: 3vh; opacity: .35; }
+  .w { position: relative; display: inline-block; white-space: pre; color: #fff; }
+  .w::after { content: attr(data-t); position: absolute; left: 0; top: 0; color: var(--sung);
+    width: var(--p, 0%); overflow: hidden; white-space: pre; }
+  .countdown { position: absolute; top: 18%; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 14px; }
+  .countdown i { width: 18px; height: 18px; border-radius: 50%; background: var(--sung); opacity: .9; }
+  .chip { position: absolute; top: 16px; left: 16px; background: rgba(0,0,0,.55); padding: 6px 12px;
+    border-radius: 16px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+  .chip b { color: var(--sung); }
+  .splash { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; color: var(--muted); font-size: 22px; }
+  .splash .big { font-size: 52px; color: var(--text); font-weight: 700; }
+  .enable { position: absolute; inset: 0; background: rgba(0,0,0,.75); display: flex; align-items: center;
+    justify-content: center; cursor: pointer; font-size: 24px; z-index: 5; }
+  .enable span { background: var(--red); padding: 14px 28px; border-radius: 28px; font-weight: 600; }
+
+  /* controls: shown on hover like a video player */
+  .controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 8px;
+    background: linear-gradient(transparent, rgba(0,0,0,.7)); opacity: 0; transition: opacity .2s; }
+  .video:hover .controls, .video.paused .controls { opacity: 1; }
+  .bar { position: relative; height: 4px; background: rgba(255,255,255,.25); cursor: pointer; margin-bottom: 8px; }
+  .bar:hover { height: 6px; }
+  .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--red); }
+  .bar .dot { position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--red); transform: translate(-50%, -50%); }
+  .row { display: flex; align-items: center; gap: 14px; font-size: 14px; }
+  .row button { background: none; border: 0; color: #fff; cursor: pointer; font-size: 20px; padding: 4px 6px; }
+  .row .sp { flex: 1; }
+  .ticks { position: absolute; inset: 0; pointer-events: none; }
+  .ticks i { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(0,0,0,.6); }
+
+  /* below video */
+  .below h1 { font-size: 20px; margin: 12px 0 6px; font-weight: 700; }
+  .meta-row { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 14px; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; background: #c33; display: flex;
+    align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: 18px; }
+  .meta-row .who { color: var(--text); font-weight: 600; font-size: 16px; }
+  .pill { background: #272727; color: var(--text); border-radius: 18px; padding: 8px 14px; font-size: 14px; }
+
+  /* ---------- playlist panel */
+  .side { background: var(--bg); border: 1px solid #303030; border-radius: 12px; display: flex;
+    flex-direction: column; overflow: hidden; max-height: calc(100vh - 48px); }
+  .side header { padding: 14px 16px 10px; background: #1b1b1b; }
+  .side header h2 { margin: 0; font-size: 20px; }
+  .side header .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .list { overflow-y: auto; padding: 8px 0; }
+  .item { display: grid; grid-template-columns: 24px 120px 1fr; gap: 8px; padding: 6px 12px 6px 4px;
+    cursor: pointer; align-items: start; }
+  .item:hover { background: #272727; }
+  .item.playing { background: #3a2a2a; }
+  .item.done { opacity: .5; }
+  .item .idx { color: var(--muted); font-size: 12px; text-align: center; margin-top: 26px; }
+  .item.playing .idx { color: var(--red); }
+  .thumb { position: relative; width: 120px; height: 68px; border-radius: 8px; overflow: hidden; background: #222; }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .thumb img.b { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+  .thumb .slash { position: absolute; inset: 0; background:
+    linear-gradient(to bottom right, transparent calc(50% - 1.5px), #fff calc(50% - 1.5px), #fff calc(50% + 1.5px), transparent calc(50% + 1.5px)); }
+  .thumb .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,.8); font-size: 11px;
+    padding: 1px 4px; border-radius: 4px; font-weight: 600; }
+  .thumb .proc { position: absolute; inset: 0; background: rgba(0,0,0,.7); display: flex; align-items: center;
+    justify-content: center; font-size: 11px; color: #ddd; text-align: center; padding: 4px; }
+  .item .t { font-size: 14px; font-weight: 600; line-height: 1.3; display: -webkit-box;
+    -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .item .s { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .empty { color: var(--muted); padding: 24px 16px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="primary">
+    <div class="video paused" id="video">
+      <div class="bg" id="bg"></div>
+      <div class="splash" id="splash"><div class="big">Karaoke Swap</div><div>Waiting for the next singer…</div></div>
+      <div class="chip" id="chip" hidden></div>
+      <div class="countdown" id="countdown" hidden></div>
+      <div class="lyrics" id="lyrics"></div>
+      <div class="controls">
+        <div class="bar" id="bar"><div class="fill" id="fill"></div><div class="ticks" id="ticks"></div><div class="dot" id="dot"></div></div>
+        <div class="row">
+          <button id="playBtn" title="Play/Pause (space)">▶</button>
+          <button id="nextBtn" title="Next (N)">⏭</button>
+          <span id="time">0:00 / 0:00</span>
+          <span class="sp"></span>
+          <button id="guideBtn" title="Guide vocal (G)">🎤</button>
+          <button id="theaterBtn" title="Theater mode (T)">▭</button>
+          <button id="fsBtn" title="Full screen (F)">⛶</button>
+        </div>
+      </div>
+      <div class="enable" id="enable"><span>▶ Click to start the player</span></div>
+    </div>
+    <div class="below">
+      <h1 id="title">Nothing playing</h1>
+      <div class="meta-row">
+        <div class="avatar" id="avatar">♪</div>
+        <div><div class="who" id="singer">—</div><div id="subtitle"></div></div>
+        <span class="sp" style="flex:1"></span>
+        <span class="pill" id="mapperPill" hidden></span>
+      </div>
+    </div>
+  </div>
+
+  <aside class="side">
+    <header>
+      <h2>Tonight's queue</h2>
+      <div class="sub" id="plSub">0 singers</div>
+    </header>
+    <div class="list" id="list"></div>
+  </aside>
+</div>
+
+<audio id="inst" preload="auto"></audio>
+<audio id="vox" preload="auto"></audio>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const inst = $("inst"), vox = $("vox");
+const thumb = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let pairing = null, current = { seq: -1 }, guide = false, enabled = false, lastLine = -2;
+
+// ---------- browser autoplay needs one click on the projector machine
+$("enable").onclick = () => { enabled = true; $("enable").remove(); inst.play().catch(() => {}); inst.pause(); applyState(current, true); };
+
+// ---------- websocket from the player server (reconnects forever)
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onmessage = (ev) => applyState(JSON.parse(ev.data));
+  ws.onclose = () => setTimeout(connect, 1000);
+}
+connect();
+
+async function applyState(s, force = false) {
+  const changed = force || s.instrumental_id !== current.instrumental_id || s.lyrics_id !== current.lyrics_id;
+  current = s;
+  guide = !!s.guide; vox.volume = guide ? 0.35 : 0; $("guideBtn").style.opacity = guide ? 1 : .5;
+  if (!enabled) return;
+  if (s.action === "load" || (changed && s.instrumental_id)) await load(s);
+  if (s.action === "play" || s.action === "load") play();
+  if (s.action === "pause") pause();
+  if (s.action === "seek" && s.position != null) { inst.currentTime = s.position; vox.currentTime = s.position; }
+  if (s.action === "stop" || s.action === "idle") stop();
+  refreshQueue();
+}
+
+async function load(s) {
+  if (!s.instrumental_id) return;
+  pairing = await (await fetch(`/api/pairing/${s.instrumental_id}/${s.lyrics_id}`)).json();
+  inst.src = `/audio/${s.instrumental_id}/instrumental`;
+  vox.src = `/audio/${s.instrumental_id}/vocals`;
+  lastLine = -2;
+  $("splash").hidden = true;
+  $("bg").style.backgroundImage = `url(${thumb(s.instrumental_id)})`;
+  const A = pairing.instrumental, B = pairing.lyrics;
+  $("title").textContent = `${A.title} × ${B.title}`;
+  $("subtitle").textContent = `Music: ${A.artist} – ${A.title} · Lyrics: ${B.artist} – ${B.title}`;
+  $("singer").textContent = s.singer || "Mystery singer";
+  $("avatar").textContent = (s.singer || "?").trim()[0]?.toUpperCase() || "?";
+  $("chip").hidden = false;
+  $("chip").innerHTML = `🎤 <b>${esc(s.singer || "")}</b> sings ${esc(A.title)} with the words of ${esc(B.title)}`;
+  $("mapperPill").hidden = false; $("mapperPill").textContent = `mapper: ${pairing.mapper}`;
+  inst.onloadedmetadata = () => {
+    const d = inst.duration;
+    $("ticks").innerHTML = pairing.lines.map((l) => `<i style="left:${(l.start / d) * 100}%"></i>`).join("");
+  };
+}
+function play() { if (!inst.src) return; inst.play(); vox.currentTime = inst.currentTime; vox.play(); $("video").classList.remove("paused"); $("playBtn").textContent = "❚❚"; }
+function pause() { inst.pause(); vox.pause(); $("video").classList.add("paused"); $("playBtn").textContent = "▶"; }
+function stop() {
+  pause(); inst.removeAttribute("src"); vox.removeAttribute("src"); pairing = null;
+  $("lyrics").innerHTML = ""; $("splash").hidden = false; $("chip").hidden = true; $("countdown").hidden = true;
+  $("title").textContent = "Nothing playing"; $("subtitle").textContent = ""; $("singer").textContent = "—";
+  $("bg").style.backgroundImage = ""; $("mapperPill").hidden = true;
+}
+inst.onended = () => fetch("/api/next", { method: "POST" });
+
+// ---------- local controls (projector can also be driven by mouse/keyboard)
+const post = (url) => fetch(url, { method: "POST" });
+const control = (body) => fetch("/api/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+$("playBtn").onclick = () => control({ action: inst.paused ? "play" : "pause" });
+$("nextBtn").onclick = () => post("/api/next");
+$("guideBtn").onclick = () => control({ action: "guide", guide: !guide });
+$("theaterBtn").onclick = () => document.body.classList.toggle("theater");
+$("fsBtn").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$("bar").onclick = (e) => { if (!inst.duration) return; const r = $("bar").getBoundingClientRect();
+  control({ action: "seek", position: ((e.clientX - r.left) / r.width) * inst.duration }); };
+document.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (k === " ") { e.preventDefault(); $("playBtn").click(); }
+  if (k === "n") $("nextBtn").click(); if (k === "g") $("guideBtn").click();
+  if (k === "t") $("theaterBtn").click(); if (k === "f") $("fsBtn").click();
+});
+
+// ---------- lyric rendering
+function lineHTML(l, cls) {
+  if (!l) return `<div class="ln ${cls}">&nbsp;</div>`;
+  if (cls !== "cur") return `<div class="ln ${cls}">${esc(l.text)}</div>`;
+  return `<div class="ln cur">${l.words.map((w, i) => `<span class="w" data-i="${i}" data-t="${esc(w.text + " ")}">${esc(w.text + " ")}</span>`).join("")}</div>`;
+}
+function frame() {
+  requestAnimationFrame(frame);
+  const t = inst.currentTime, d = inst.duration || 0;
+  $("time").textContent = `${fmt(t)} / ${fmt(d)}`;
+  const pct = d ? (t / d) * 100 : 0; $("fill").style.width = pct + "%"; $("dot").style.left = pct + "%";
+  if (!pairing) return;
+  const L = pairing.lines;
+  // current = last line that has started (and hasn't been over for > 1.5s)
+  let i = -1; for (let k = 0; k < L.length; k++) { if (L[k].start - 0.15 <= t) i = k; else break; }
+  if (i >= 0 && t > L[i].end + 1.5) i = -1 - (i + 1); // in a gap: encode next index
+  const nextIdx = i >= 0 ? i + 1 : -i - 1 - 0;
+  const key = i >= 0 ? i : `gap${nextIdx}`;
+  if (key !== lastLine) {
+    lastLine = key;
+    $("lyrics").innerHTML = i >= 0
+      ? lineHTML(L[i - 1], "prev") + lineHTML(L[i], "cur") + lineHTML(L[i + 1], "next") + lineHTML(L[i + 2], "next2")
+      : lineHTML(null, "prev") + lineHTML(L[nextIdx], "next") + lineHTML(L[nextIdx + 1], "next2");
+  }
+  // word wipe
+  if (i >= 0) {
+    const spans = $("lyrics").querySelectorAll(".cur .w");
+    L[i].words.forEach((w, k) => {
+      const p = t <= w.start ? 0 : t >= w.end ? 100 : ((t - w.start) / (w.end - w.start)) * 100;
+      spans[k]?.style.setProperty("--p", p + "%");
+    });
+  }
+  // countdown dots before a line that follows a long gap
+  const upcoming = L[i >= 0 ? i + 1 : nextIdx];
+  const prevEnd = i >= 0 ? L[i].end : (L[nextIdx - 1]?.end ?? 0);
+  const left = upcoming ? upcoming.start - t : 99;
+  if (upcoming && upcoming.start - prevEnd > 5 && left > 0 && left <= 3) {
+    $("countdown").hidden = false; $("countdown").innerHTML = "<i></i>".repeat(Math.ceil(left));
+  } else $("countdown").hidden = true;
+}
+requestAnimationFrame(frame);
+
+// ---------- playlist sidebar
+async function refreshQueue() {
+  const q = await (await fetch("/api/queue")).json();
+  const pos = q.findIndex((e) => e.status === "playing");
+  $("plSub").textContent = `${pos >= 0 ? pos + 1 : "–"} / ${q.length} · ${new Set(q.map((e) => e.singer)).size} singers`;
+  if (!q.length) { $("list").innerHTML = `<div class="empty">No singers yet. Add requests from the processor.</div>`; return; }
+  $("list").innerHTML = q.map((e, n) => {
+    const A = e.instrumental, B = e.lyrics;
+    const proc = e.ready ? "" : `<div class="proc">${esc(A.status === "ready" ? B.status : A.status || "queued")}…</div>`;
+    return `<div class="item ${e.status}" data-id="${e.id}" data-ready="${e.ready}">
+      <div class="idx">${e.status === "playing" ? "▶" : n + 1}</div>
+      <div class="thumb"><img src="${thumb(e.instrumental_id)}"><img class="b" src="${thumb(e.lyrics_id)}"><div class="slash"></div>
+        <span class="dur">${fmt(A.duration)}</span>${proc}</div>
+      <div><div class="t">${esc(A.title || e.instrumental_id)} × ${esc(B.title || e.lyrics_id)}</div>
+        <div class="s">${esc(e.singer)}</div>
+        <div class="s">${esc(A.artist || "")} music · ${esc(B.artist || "")} lyrics</div></div>
+    </div>`;
+  }).join("");
+  $("list").querySelectorAll(".item").forEach((el) => el.onclick = () => {
+    if (el.dataset.ready === "true") post(`/api/queue/${el.dataset.id}/play`);
+  });
+  $("list").querySelector(".playing")?.scrollIntoView({ block: "nearest" });
+}
+refreshQueue(); setInterval(refreshQueue, 4000);
+</script>
+</body>
+</html>
