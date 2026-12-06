@@ -283,7 +283,12 @@ function toggleFullscreen() {
     const r = req.call(v);
     if (r && r.catch) r.catch(() => v.classList.add("fs"));
   } catch { v.classList.add("fs"); }
+  // Embedded browsers (preview panes, webviews) can leave the request pending forever:
+  // neither resolved nor rejected. If we aren't full screen shortly after, fill the window.
+  setTimeout(() => { if (!fsEl()) v.classList.add("fs"); }, 400);
 }
+for (const ev of ["fullscreenchange", "webkitfullscreenchange"])
+  document.addEventListener(ev, () => { if (fsEl()) $("video").classList.remove("fs"); });
 $("fsBtn").onclick = toggleFullscreen;
 $("video").ondblclick = toggleFullscreen;
 $("bar").onclick = (e) => { const d = media.duration(); if (!d) return; const r = $("bar").getBoundingClientRect();
