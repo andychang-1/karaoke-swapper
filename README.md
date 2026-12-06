@@ -50,7 +50,7 @@ Environment variables: `KARAOKE_LIBRARY` (default `./library`), `KARAOKE_PROCESS
 ## Roadmap
 
 - [x] MVP: ingest, stems, auto lyric sync, queue, any-permutation player
-- [ ] Karaoke-video mode: play an existing YouTube karaoke video of A beside B's lyrics (auto-aligned)
+- [x] Karaoke-video mode: play an existing YouTube karaoke video of A beside B's lyrics (auto-aligned with chroma DTW; `[` `]` nudge timing)
 - [ ] Section matching (verse → verse, chorus → chorus)
 - [ ] Stretch/squish B's syllables onto A's melody
 - [ ] Pairwise compatibility scores → suggested permutations

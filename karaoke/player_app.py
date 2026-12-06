@@ -17,12 +17,13 @@ from pydantic import BaseModel
 from . import config
 from .library import SongPaths, load_lyrics, read_meta
 from .mapper import map_lyrics
+from .pipeline import karaoke_video as kv
 
 app = FastAPI(title="Karaoke player")
 STATIC = files("karaoke") / "static"
 
 state: dict = {"action": "idle", "singer": None, "instrumental_id": None, "lyrics_id": None,
-               "guide": False, "seq": 0}
+               "karaoke_video_id": None, "karaoke_offset": 0.0, "guide": False, "seq": 0}
 clients: set[WebSocket] = set()
 
 
@@ -31,6 +32,8 @@ class Control(BaseModel):
     instrumental_id: str | None = None
     lyrics_id: str | None = None
     singer: str | None = None
+    karaoke_video_id: str | None = None
+    karaoke_offset: float | None = None
     guide: bool | None = None
     position: float | None = None
 
@@ -51,7 +54,10 @@ async def control(c: Control):
         for sid in (c.instrumental_id, c.lyrics_id):
             if not sid or read_meta(sid).get("status") != "ready":
                 raise HTTPException(409, f"song {sid} is not ready")
-        state.update(instrumental_id=c.instrumental_id, lyrics_id=c.lyrics_id, singer=c.singer)
+        state.update(instrumental_id=c.instrumental_id, lyrics_id=c.lyrics_id, singer=c.singer,
+                     karaoke_video_id=c.karaoke_video_id, karaoke_offset=c.karaoke_offset or 0.0)
+    elif c.karaoke_offset is not None:  # live nudge
+        state["karaoke_offset"] = c.karaoke_offset
     if c.guide is not None:
         state["guide"] = c.guide
     state["action"] = c.action
@@ -75,11 +81,18 @@ async def ws(sock: WebSocket):
 
 
 @app.get("/api/pairing/{instrumental_id}/{lyrics_id}")
-def pairing(instrumental_id: str, lyrics_id: str, mapper: str = "sequential"):
+def pairing(instrumental_id: str, lyrics_id: str, mapper: str = "sequential", video: str | None = None):
     a, b = load_lyrics(instrumental_id), load_lyrics(lyrics_id)
     if not a or not b:
         raise HTTPException(404, "lyrics missing")
     p = map_lyrics(instrumental_id, a, lyrics_id, b, mapper).to_dict()
+    if video:  # karaoke-video mode: move every time onto the video's timeline
+        warp = kv.load_warp(instrumental_id, video)
+        for line in p["lines"]:
+            line["start"], line["end"] = kv.apply(warp, line["start"]), kv.apply(warp, line["end"])
+            for w in line["words"]:
+                w["start"], w["end"] = kv.apply(warp, w["start"]), kv.apply(warp, w["end"])
+        p["video"] = {"id": video, "aligned": warp is not None}
     p["instrumental"] = read_meta(instrumental_id)
     p["lyrics"] = read_meta(lyrics_id)
     return p
@@ -123,7 +136,8 @@ async def _load_entry(e) -> dict:
         ses.add(row)
         ses.commit()
     return await control(Control(action="load", singer=e.singer,
-                                 instrumental_id=e.instrumental_id, lyrics_id=e.lyrics_id))
+                                 instrumental_id=e.instrumental_id, lyrics_id=e.lyrics_id,
+                                 karaoke_video_id=e.karaoke_video_id, karaoke_offset=e.karaoke_offset))
 
 
 @app.post("/api/queue/{entry_id}/play")

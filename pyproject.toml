@@ -17,6 +17,7 @@ dependencies = [
 ml = [
   "audio-separator[cpu]>=0.30",
   "whisperx>=3.3",
+  "librosa>=0.10",
 ]
 dev = ["pytest>=8"]
 

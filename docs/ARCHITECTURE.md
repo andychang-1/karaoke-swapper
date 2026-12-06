@@ -95,3 +95,12 @@ Out of MVP but designed for: section labels, syllable stretch, compatibility sug
 ## Where processing runs
 
 Stem separation and alignment want a GPU. The natural home is the show laptop (Apple Silicon MPS works). Precompute the library beforehand with the CLI; during the show the processor only needs to handle any new last-minute requests.
+
+## Player modes
+
+| Mode | Backing track | Lyrics clock |
+|---|---|---|
+| **Stems** (default) | Song A's separated instrumental, optional guide vocal | `<audio>` time = A's original timeline |
+| **Karaoke video** | An existing YouTube karaoke video of A, embedded via the IFrame API | Video time, mapped through `library/videos/<vid>/warp_<A>.json` (chroma DTW of the video's audio vs. A's instrumental; offset-only fallback), plus a live per-entry nudge (`[` / `]`) |
+
+A queue entry is in karaoke-video mode when `karaoke_video_id` is set. Videos that block embedding show a notice; a later fallback can play the downloaded video file directly.

@@ -47,6 +47,18 @@
     justify-content: center; cursor: pointer; font-size: 24px; z-index: 5; }
   .enable span { background: var(--red); padding: 14px 28px; border-radius: 28px; font-weight: 600; }
 
+  /* karaoke-video mode: existing karaoke video on the left, swapped lyrics on the right */
+  .ytwrap { display: none; }
+  .video.split .ytwrap { display: block; position: absolute; left: 2%; top: 50%; transform: translateY(-50%);
+    width: 56%; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,.6); }
+  .ytwrap iframe, .ytwrap #yt { width: 100%; height: 100%; border: 0; }
+  .video.split .lyrics { left: 59%; padding: 0 3%; }
+  .video.split .lyrics .cur { font-size: 4.4vh; }
+  .video.split .lyrics .next { font-size: 2.8vh; }
+  .video.split .lyrics .prev, .video.split .lyrics .next2 { font-size: 2.3vh; }
+  .video.split .countdown { left: 79%; }
+  .tag { position: absolute; top: 6%; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
   /* controls: shown on hover like a video player */
   .controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 8px;
     background: linear-gradient(transparent, rgba(0,0,0,.7)); opacity: 0; transition: opacity .2s; }
@@ -107,6 +119,7 @@
       <div class="splash" id="splash"><div class="big">Karaoke Swap</div><div>Waiting for the next singer…</div></div>
       <div class="chip" id="chip" hidden></div>
       <div class="countdown" id="countdown" hidden></div>
+      <div class="ytwrap"><div id="yt"></div></div>
       <div class="lyrics" id="lyrics"></div>
       <div class="controls">
         <div class="bar" id="bar"><div class="fill" id="fill"></div><div class="ticks" id="ticks"></div><div class="dot" id="dot"></div></div>
@@ -145,6 +158,7 @@
 <audio id="inst" preload="auto"></audio>
 <audio id="vox" preload="auto"></audio>
 
+<script src="https://www.youtube.com/iframe_api"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const inst = $("inst"), vox = $("vox");
@@ -152,6 +166,26 @@ const thumb = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let pairing = null, current = { seq: -1 }, guide = false, enabled = false, lastLine = -2;
+// Two playback sources: our separated instrumental (<audio>), or an embedded karaoke video.
+let yt = null, ytReady = false, mode = "stems";
+window.onYouTubeIframeAPIReady = () => { ytReady = true; };
+const media = {
+  time: () => mode === "video" ? (yt?.getCurrentTime?.() ?? 0) - (current.karaoke_offset || 0) : inst.currentTime,
+  duration: () => mode === "video" ? (yt?.getDuration?.() || 0) : (inst.duration || 0),
+  paused: () => mode === "video" ? yt?.getPlayerState?.() !== 1 : inst.paused,
+  seek: (t) => { if (mode === "video") yt?.seekTo(t + (current.karaoke_offset || 0), true); else { inst.currentTime = t; vox.currentTime = t; } },
+};
+function loadVideo(id) {
+  return new Promise((resolve) => {
+    const make = () => {
+      if (yt) { yt.loadVideoById(id); yt.pauseVideo(); return resolve(); }
+      yt = new YT.Player("yt", { videoId: id, playerVars: { controls: 0, rel: 0, modestbranding: 1, playsinline: 1 },
+        events: { onReady: () => resolve(), onStateChange: (e) => { if (e.data === 0) fetch("/api/next", { method: "POST" }); },
+                  onError: () => { $("chip").innerHTML += " · <b>this video can't be embedded</b>"; resolve(); } } });
+    };
+    const wait = () => ytReady ? make() : setTimeout(wait, 200); wait();
+  });
+}
 
 // ---------- browser autoplay needs one click on the projector machine
 $("enable").onclick = () => { enabled = true; $("enable").remove(); inst.play().catch(() => {}); inst.pause(); applyState(current, true); };
@@ -172,16 +206,25 @@ async function applyState(s, force = false) {
   if (s.action === "load" || (changed && s.instrumental_id)) await load(s);
   if (s.action === "play" || s.action === "load") play();
   if (s.action === "pause") pause();
-  if (s.action === "seek" && s.position != null) { inst.currentTime = s.position; vox.currentTime = s.position; }
+  if (s.action === "seek" && s.position != null) media.seek(s.position);
   if (s.action === "stop" || s.action === "idle") stop();
   refreshQueue();
 }
 
 async function load(s) {
   if (!s.instrumental_id) return;
-  pairing = await (await fetch(`/api/pairing/${s.instrumental_id}/${s.lyrics_id}`)).json();
-  inst.src = `/audio/${s.instrumental_id}/instrumental`;
-  vox.src = `/audio/${s.instrumental_id}/vocals`;
+  mode = s.karaoke_video_id ? "video" : "stems";
+  const q = s.karaoke_video_id ? `?video=${s.karaoke_video_id}` : "";
+  pairing = await (await fetch(`/api/pairing/${s.instrumental_id}/${s.lyrics_id}${q}`)).json();
+  $("video").classList.toggle("split", mode === "video");
+  if (mode === "video") {
+    inst.removeAttribute("src"); vox.removeAttribute("src");
+    await loadVideo(s.karaoke_video_id);
+  } else {
+    yt?.stopVideo?.();
+    inst.src = `/audio/${s.instrumental_id}/instrumental`;
+    vox.src = `/audio/${s.instrumental_id}/vocals`;
+  }
   lastLine = -2;
   $("splash").hidden = true;
   $("bg").style.backgroundImage = `url(${thumb(s.instrumental_id)})`;
@@ -193,15 +236,20 @@ async function load(s) {
   $("chip").hidden = false;
   $("chip").innerHTML = `🎤 <b>${esc(s.singer || "")}</b> sings ${esc(A.title)} with the words of ${esc(B.title)}`;
   $("mapperPill").hidden = false; $("mapperPill").textContent = `mapper: ${pairing.mapper}`;
-  inst.onloadedmetadata = () => {
-    const d = inst.duration;
-    $("ticks").innerHTML = pairing.lines.map((l) => `<i style="left:${(l.start / d) * 100}%"></i>`).join("");
-  };
+  const drawTicks = () => { const d = media.duration(); if (!d) return setTimeout(drawTicks, 500);
+    $("ticks").innerHTML = pairing.lines.map((l) => `<i style="left:${(l.start / d) * 100}%"></i>`).join(""); };
+  drawTicks();
+  if (mode === "video") $("mapperPill").textContent += pairing.video?.aligned ? " · video auto-aligned" : " · video not aligned yet";
 }
-function play() { if (!inst.src) return; inst.play(); vox.currentTime = inst.currentTime; vox.play(); $("video").classList.remove("paused"); $("playBtn").textContent = "❚❚"; }
-function pause() { inst.pause(); vox.pause(); $("video").classList.add("paused"); $("playBtn").textContent = "▶"; }
+function play() {
+  if (mode === "video") yt?.playVideo?.();
+  else { if (!inst.src) return; inst.play(); vox.currentTime = inst.currentTime; vox.play(); }
+  $("video").classList.remove("paused"); $("playBtn").textContent = "❚❚";
+}
+function pause() { inst.pause(); vox.pause(); yt?.pauseVideo?.(); $("video").classList.add("paused"); $("playBtn").textContent = "▶"; }
 function stop() {
-  pause(); inst.removeAttribute("src"); vox.removeAttribute("src"); pairing = null;
+  pause(); yt?.stopVideo?.(); $("video").classList.remove("split"); mode = "stems";
+  inst.removeAttribute("src"); vox.removeAttribute("src"); pairing = null;
   $("lyrics").innerHTML = ""; $("splash").hidden = false; $("chip").hidden = true; $("countdown").hidden = true;
   $("title").textContent = "Nothing playing"; $("subtitle").textContent = ""; $("singer").textContent = "—";
   $("bg").style.backgroundImage = ""; $("mapperPill").hidden = true;
@@ -211,18 +259,20 @@ inst.onended = () => fetch("/api/next", { method: "POST" });
 // ---------- local controls (projector can also be driven by mouse/keyboard)
 const post = (url) => fetch(url, { method: "POST" });
 const control = (body) => fetch("/api/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-$("playBtn").onclick = () => control({ action: inst.paused ? "play" : "pause" });
+$("playBtn").onclick = () => control({ action: media.paused() ? "play" : "pause" });
 $("nextBtn").onclick = () => post("/api/next");
 $("guideBtn").onclick = () => control({ action: "guide", guide: !guide });
 $("theaterBtn").onclick = () => document.body.classList.toggle("theater");
 $("fsBtn").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-$("bar").onclick = (e) => { if (!inst.duration) return; const r = $("bar").getBoundingClientRect();
-  control({ action: "seek", position: ((e.clientX - r.left) / r.width) * inst.duration }); };
+$("bar").onclick = (e) => { const d = media.duration(); if (!d) return; const r = $("bar").getBoundingClientRect();
+  control({ action: "seek", position: ((e.clientX - r.left) / r.width) * d }); };
 document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === " ") { e.preventDefault(); $("playBtn").click(); }
   if (k === "n") $("nextBtn").click(); if (k === "g") $("guideBtn").click();
   if (k === "t") $("theaterBtn").click(); if (k === "f") $("fsBtn").click();
+  // [ = lyrics 0.1s earlier, ] = lyrics 0.1s later (karaoke-video mode)
+  if ((k === "[" || k === "]") && mode === "video") control({ action: "offset", karaoke_offset: (current.karaoke_offset || 0) + (k === "]" ? 0.1 : -0.1) });
 });
 
 // ---------- lyric rendering
@@ -233,7 +283,7 @@ function lineHTML(l, cls) {
 }
 function frame() {
   requestAnimationFrame(frame);
-  const t = inst.currentTime, d = inst.duration || 0;
+  const t = media.time(), d = media.duration();
   $("time").textContent = `${fmt(t)} / ${fmt(d)}`;
   const pct = d ? (t / d) * 100 : 0; $("fill").style.width = pct + "%"; $("dot").style.left = pct + "%";
   if (!pairing) return;

@@ -41,3 +41,12 @@ def test_windows_from_transcript_locates_lines():
     w = windows_from_transcript("Hello darkness, my old friend\nI've come to talk with you again", segs)
     assert w[0][:2] == (0, 4.5)
     assert w[1][0] >= 5
+
+
+def test_karaoke_video_warp_is_piecewise_linear():
+    from karaoke.pipeline.karaoke_video import apply
+    warp = [[0, 5], [10, 15], [20, 27]]
+    assert apply(warp, 5) == 10
+    assert apply(warp, 15) == 21
+    assert apply(None, 3, offset=1.5) == 4.5
+    assert apply(warp, 25) == 33  # extrapolates past the end
