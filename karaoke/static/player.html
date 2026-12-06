@@ -16,7 +16,15 @@
   .page { display: grid; grid-template-columns: 1fr 402px; gap: 24px; padding: 24px; height: 100vh; }
   body.theater .page { grid-template-columns: 1fr; padding: 0; }
   body.theater .side, body.theater .below { display: none; }
-  body.theater .video { border-radius: 0; height: 100vh; aspect-ratio: auto; }
+  body.theater .video { border-radius: 0; height: 100vh; max-height: none; aspect-ratio: auto; }
+  /* full screen = just the video area, like a video player. .fs is the fallback when the
+     Fullscreen API is unavailable or refused (e.g. inside an iframe/preview pane). */
+  .video:fullscreen { width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border-radius: 0; }
+  .video:-webkit-full-screen { width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border-radius: 0; }
+  .video.fs { position: fixed; inset: 0; z-index: 100; width: 100vw; height: 100vh; max-height: none;
+    aspect-ratio: auto; border-radius: 0; }
+  .video:fullscreen .lyrics .cur, .video.fs .lyrics .cur { font-size: 7.5vh; }
+  .ytwrap iframe { pointer-events: none; } /* keep keyboard focus on the page so shortcuts work */
 
   /* ---------- video area */
   .primary { display: flex; flex-direction: column; min-width: 0; }
@@ -263,11 +271,27 @@ $("playBtn").onclick = () => control({ action: media.paused() ? "play" : "pause"
 $("nextBtn").onclick = () => post("/api/next");
 $("guideBtn").onclick = () => control({ action: "guide", guide: !guide });
 $("theaterBtn").onclick = () => document.body.classList.toggle("theater");
-$("fsBtn").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+// Full screen the video area (not the whole page), with Safari prefixes and a CSS fallback.
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+function toggleFullscreen() {
+  const v = $("video");
+  if (fsEl()) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  if (v.classList.contains("fs")) { v.classList.remove("fs"); return; }
+  const req = v.requestFullscreen || v.webkitRequestFullscreen;
+  if (!req) { v.classList.add("fs"); return; }
+  try {
+    const r = req.call(v);
+    if (r && r.catch) r.catch(() => v.classList.add("fs"));
+  } catch { v.classList.add("fs"); }
+}
+$("fsBtn").onclick = toggleFullscreen;
+$("video").ondblclick = toggleFullscreen;
 $("bar").onclick = (e) => { const d = media.duration(); if (!d) return; const r = $("bar").getBoundingClientRect();
   control({ action: "seek", position: ((e.clientX - r.left) / r.width) * d }); };
 document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
+  if (e.target.matches?.("input, textarea")) return;
+  if (k === "escape") $("video").classList.remove("fs");
   if (k === " ") { e.preventDefault(); $("playBtn").click(); }
   if (k === "n") $("nextBtn").click(); if (k === "g") $("guideBtn").click();
   if (k === "t") $("theaterBtn").click(); if (k === "f") $("fsBtn").click();
